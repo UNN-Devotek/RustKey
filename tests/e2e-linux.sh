@@ -25,8 +25,9 @@ sleep 1.5
 
 # The panel is the wide one; the overlay bar shares its title.
 for id in $(xdotool search --onlyvisible --name '^RustKey$'); do
-    eval "$(xdotool getwindowgeometry --shell "$id")"
-    if ((WIDTH > 900)); then panel_x=$X panel_y=$Y; else bar_x=$X bar_y=$Y; fi
+    # Not xdotool's getwindowgeometry: older versions count the title bar twice.
+    read -r x y width < <(xwininfo -id "$id" | awk '/Absolute|Width/ { printf "%s ", $NF } END { print "" }')
+    if ((width > 900)); then panel_x=$x panel_y=$y; else bar_x=$x bar_y=$y; fi
 done
 
 # By keycode: asked for "F9" by name, older xdotool versions press Ctrl+Alt+F9.
