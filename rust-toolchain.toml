@@ -1,0 +1,4 @@
+[toolchain]
+channel = "stable"
+# The Linux build embeds a tiny Windows helper (see bridge/), so it needs core for this target.
+targets = ["x86_64-pc-windows-msvc"]
