@@ -66,10 +66,11 @@ impl Engine {
         }
         let repeat = self.held.contains(key);
         self.held.insert(key);
-        if !repeat && !self.hotkeys_paused {
-            if let Some(changed) = self.hotkey() {
-                return changed;
-            }
+        if !repeat
+            && !self.hotkeys_paused
+            && let Some(changed) = self.hotkey(key)
+        {
+            return changed;
         }
         let copied = self.config.profiles[self.config.active].keys.contains(key);
         if self.running && copied && self.targets.contains(&foreground) {
@@ -88,18 +89,29 @@ impl Engine {
         false
     }
 
-    /// Act on the held keys if they are exactly a hotkey. `Some` means one matched.
-    fn hotkey(&mut self) -> Option<bool> {
-        let (start, stop) = (self.held == self.config.start, self.held == self.config.stop);
-        if start || stop {
+    /// Act on the hotkey that `key` just completed. `Some` means there was one.
+    ///
+    /// Other held keys do not get in the way, so Stop works while running forward, but
+    /// modifiers have to match: Ctrl+Shift+F9 is not Ctrl+F9.
+    fn hotkey(&mut self, key: Key) -> Option<bool> {
+        let held = self.held;
+        let config = &self.config;
+        let hit = |chord: KeySet| {
+            chord.contains(key) && held.contains_all(chord) && held.modifiers() == chord.modifiers()
+        };
+        // With both "1" and "1+2" set, pressing 2 while holding 1 means the longer one.
+        let chords = [config.start, config.stop].into_iter().chain(config.profiles.iter().map(|p| p.hotkey));
+        let best = chords.filter(|c| hit(*c)).max_by_key(|c| c.len())?;
+
+        if best == config.start || best == config.stop {
             // The same chord on both makes it a toggle.
-            let run = if start && stop { !self.running } else { start };
+            let run = if config.start == config.stop { !self.running } else { best == config.start };
             let changed = run != self.running;
             self.set_running(run);
             return Some(changed);
         }
-        let profile = self.config.profiles.iter().position(|p| p.hotkey == self.held)?;
-        let changed = profile != self.config.active;
+        let profile = config.profiles.iter().position(|p| p.hotkey == best)?;
+        let changed = profile != config.active;
         self.set_profile(profile);
         Some(changed)
     }
@@ -177,11 +189,15 @@ mod tests {
         e.take_outbox().iter().map(|d| (d.target.0, d.key, d.down)).collect()
     }
 
+    /// Press and release a combination; true if any step reported a change.
     fn chord(e: &mut Engine, keys: &[Key]) -> bool {
-        let changed = keys.iter().fold(false, |c, k| e.key_event(*k, true, A) || c);
-        keys.iter().rev().for_each(|k| {
-            e.key_event(*k, false, A);
-        });
+        let mut changed = false;
+        for key in keys {
+            changed |= e.key_event(*key, true, A);
+        }
+        for key in keys.iter().rev() {
+            e.key_event(*key, false, A);
+        }
         changed
     }
 
@@ -259,11 +275,35 @@ mod tests {
         assert!(chord(&mut e, &[Key::LeftCtrl, Key::F10]));
         assert!(!e.running());
         assert!(!chord(&mut e, &[Key::LeftCtrl, Key::F10]), "already stopped");
-        // Extra keys held means it is not the hotkey.
+        // Another modifier makes it a different combination.
         chord(&mut e, &[Key::LeftShift, Key::LeftCtrl, Key::F9]);
         assert!(!e.running());
         assert!(chord(&mut e, &[Key::LeftCtrl, Key::F9]));
         assert!(e.running());
+    }
+
+    #[test]
+    fn stop_works_while_other_keys_are_held() {
+        let mut e = engine();
+        e.key_event(Key::Up, true, A);
+        sent(&mut e);
+        assert!(chord(&mut e, &[Key::LeftCtrl, Key::F10]));
+        assert!(!e.running());
+        assert_eq!(sent(&mut e), [(2, Key::Up, false), (3, Key::Up, false)]);
+    }
+
+    #[test]
+    fn the_longest_matching_hotkey_wins() {
+        let mut e = engine();
+        let profile = |keys: &[Key]| Profile {
+            name: String::new(),
+            keys: KeySet::default(),
+            hotkey: keys.iter().copied().collect(),
+        };
+        e.config.profiles = vec![profile(&[]), profile(&[Key::F2]), profile(&[Key::F1, Key::F2])];
+        e.key_event(Key::F1, true, A);
+        e.key_event(Key::F2, true, A);
+        assert_eq!(e.config.active, 2);
     }
 
     #[test]

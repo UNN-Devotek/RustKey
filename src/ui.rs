@@ -4,10 +4,10 @@
 
 use crate::canvas::{Canvas, Color, Rect, rect};
 use crate::config::{Config, Profile};
-use crate::shared::{Core, lock};
 use crate::engine::WindowId;
 use crate::key::{ALL, Key, KeySet, LAYOUT_SIZE};
 use crate::platform::WindowInfo;
+use crate::shared::{Core, lock};
 
 const BG: Color = 0x17181B;
 const SURFACE: Color = 0x212327;
@@ -379,16 +379,22 @@ impl App {
         }
     }
 
-    /// Replace the list of running windows and forget targets that have closed.
-    pub fn set_windows(&mut self, mut windows: Vec<WindowInfo>) -> Effect {
+    /// Replace the list of running windows and forget targets that have closed. `alive` tells a
+    /// closed window from one that is merely unlisted, such as on another virtual desktop.
+    pub fn set_windows(&mut self, mut windows: Vec<WindowInfo>, alive: impl Fn(WindowId) -> bool) -> Effect {
+        let mut core = lock();
+        for id in core.engine.drop_targets(&alive) {
+            core.sender.remove(id);
+        }
+        for old in &self.windows {
+            if core.engine.targets().contains(&old.id) && !windows.iter().any(|w| w.id == old.id) {
+                windows.push(old.clone());
+            }
+        }
         // A stable order: the system lists windows by stacking, which changes constantly.
         windows.sort_by_cached_key(|w| (w.process.to_lowercase(), w.title.to_lowercase(), w.pid));
         if windows == self.windows {
             return Effect::None;
-        }
-        let mut core = lock();
-        for id in core.engine.drop_targets(|id| windows.iter().any(|w| w.id == id)) {
-            core.sender.remove(id);
         }
         self.windows = windows;
         Effect::Redraw
@@ -415,7 +421,13 @@ impl App {
         c.text(rect(98.0, 0.0, 146.0, h), &summary, 12.0, MUTED);
 
         let run = rect(w - 130.0, 4.0, 58.0, h - 8.0);
-        button(c, run, if view.running { "Stop" } else { "Start" }, Style::primary(!view.running), hot == Some(Id::ToggleRun));
+        button(
+            c,
+            run,
+            if view.running { "Stop" } else { "Start" },
+            Style::primary(!view.running),
+            hot == Some(Id::ToggleRun),
+        );
         areas.push((run, Id::ToggleRun));
         let open = rect(w - 66.0, 4.0, 62.0, h - 8.0);
         button(c, open, "Setup", Style::Plain, hot == Some(Id::TogglePanel));
@@ -467,13 +479,16 @@ impl App {
         let ticked = |w: &WindowInfo| view.targets.contains(&w.id);
         // Ticked windows stay visible at the top whatever the filter says.
         let mut rows: Vec<&WindowInfo> = self.windows.iter().filter(|w| ticked(w)).collect();
-        rows.extend(self.windows.iter().filter(|w| {
-            !ticked(w) && format!("{} {}", w.title, w.process).to_lowercase().contains(&needle)
-        }));
+        rows.extend(
+            self.windows.iter().filter(|w| {
+                !ticked(w) && format!("{} {}", w.title, w.process).to_lowercase().contains(&needle)
+            }),
+        );
         let visible = (LIST.h / ROW_H) as usize;
         self.scroll = self.scroll.min(rows.len().saturating_sub(visible));
         if rows.is_empty() {
-            let text = if self.windows.is_empty() { "No windows found" } else { "Nothing matches the filter" };
+            let text =
+                if self.windows.is_empty() { "No windows found" } else { "Nothing matches the filter" };
             f.c.text_centered(LIST, text, 13.0, MUTED);
         }
         let scrolls = rows.len() > visible;
@@ -486,7 +501,7 @@ impl App {
             let tick = rect(r.x + 10.0, r.y + 10.0, 17.0, 17.0);
             if ticked(window) {
                 f.c.fill(tick, 4.0, RUST);
-                f.c.fill(tick.inset(5.0), 2.0, INK);
+                f.c.text_centered(tick, "✓", 13.0, INK);
             } else {
                 f.c.outline(tick, 4.0, 1.5, MUTED);
             }
@@ -514,7 +529,7 @@ impl App {
                 let menu = rect(RIGHT_X + 56.0, y, 230.0, h);
                 f.button(menu, "", Style::Plain, Id::ProfileMenu);
                 f.c.text(rect(menu.x + 12.0, y, menu.w - 40.0, h), &view.profile().name, 14.0, TEXT);
-                f.c.text(rect(menu.x + menu.w - 24.0, y, 14.0, h), "↓", 13.0, MUTED);
+                f.c.text(rect(menu.x + menu.w - 24.0, y, 14.0, h), "⌄", 14.0, MUTED);
                 f.button(rect(RIGHT_X + 294.0, y, 60.0, h), "New", Style::Plain, Id::NewProfile);
                 if view.config.profiles.len() > 1 {
                     f.button(rect(RIGHT_X + 362.0, y, 70.0, h), "Delete", Style::Plain, Id::DeleteProfile);
@@ -540,12 +555,12 @@ impl App {
             (Mode::Keys, format!("Copied keys: {}", view.profile().keys.len())),
             (Mode::Start, format!("Start: {}", view.config.start.describe())),
             (Mode::Stop, format!("Stop: {}", view.config.stop.describe())),
-            (Mode::Profile, format!("This profile: {}", view.profile().hotkey.describe())),
+            (Mode::Profile, format!("Profile: {}", view.profile().hotkey.describe())),
         ];
         let y = 64.0;
         let mut x = RIGHT_X;
         for (mode, label) in tabs {
-            let w = (f.c.measure(&label, 13.0) + 24.0).min(170.0);
+            let w = (f.c.measure(&label, 13.0) + 24.0).min(190.0);
             let r = rect(x, y, w, 30.0);
             let id = Id::Tab(mode);
             let selected = self.mode == mode;
@@ -631,7 +646,8 @@ impl App {
         }
         let text = match (view.targets.len(), view.running) {
             (0, _) => "Tick the windows that should share your key presses.".to_owned(),
-            (1, _) => "Tick at least one more window. Keys pressed in one ticked window go to the others.".to_owned(),
+            (1, _) => "Tick at least one more window. Keys pressed in one ticked window go to the others."
+                .to_owned(),
             (_, false) if view.config.start.is_empty() => "Ready. Press Start copying.".to_owned(),
             (_, false) => format!("Ready. Press Start copying or {}.", view.config.start.describe()),
             (n, true) => format!(

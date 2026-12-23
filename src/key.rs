@@ -193,8 +193,14 @@ impl Key {
     fn is_modifier(self) -> bool {
         matches!(
             self,
-            Key::LeftShift | Key::RightShift | Key::LeftCtrl | Key::RightCtrl
-                | Key::LeftAlt | Key::RightAlt | Key::LeftWin | Key::RightWin
+            Key::LeftShift
+                | Key::RightShift
+                | Key::LeftCtrl
+                | Key::RightCtrl
+                | Key::LeftAlt
+                | Key::RightAlt
+                | Key::LeftWin
+                | Key::RightWin
         )
     }
 }
@@ -224,6 +230,12 @@ impl KeySet {
     }
     pub fn iter(self) -> impl Iterator<Item = Key> {
         ALL.iter().copied().filter(move |k| self.contains(*k))
+    }
+    pub fn contains_all(self, other: KeySet) -> bool {
+        self.0 & other.0 == other.0
+    }
+    pub fn modifiers(self) -> KeySet {
+        self.iter().filter(|k| k.is_modifier()).collect()
     }
     pub fn shift(self) -> bool {
         self.contains(Key::LeftShift) || self.contains(Key::RightShift)

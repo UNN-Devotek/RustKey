@@ -43,15 +43,13 @@ pub fn program_name(pid: u32) -> Option<String> {
 /// Route a window to a helper in its prefix, starting one if there is none yet.
 pub fn connect(bridges: &mut Vec<Bridge>, window: WindowId, pid: u32) -> io::Result<()> {
     let environ = environ(pid)?;
-    let prefix = Prefix {
-        loader: loader(pid, &environ)?,
-        path: environ.get(OsStr::new("WINEPREFIX")).cloned(),
-    };
-    if let Some(bridge) = bridges.iter_mut().find(|b| b.prefix == prefix) {
-        if bridge.child.try_wait()?.is_none() {
-            bridge.windows.push(window);
-            return Ok(());
-        }
+    let prefix =
+        Prefix { loader: loader(pid, &environ)?, path: environ.get(OsStr::new("WINEPREFIX")).cloned() };
+    if let Some(bridge) = bridges.iter_mut().find(|b| b.prefix == prefix)
+        && bridge.child.try_wait()?.is_none()
+    {
+        bridge.windows.push(window);
+        return Ok(());
     }
     bridges.retain(|b| b.prefix != prefix);
 
@@ -113,13 +111,14 @@ fn environ(pid: u32) -> io::Result<BTreeMap<OsString, OsString>> {
 
 /// The `wine` that started this process. Mixing Wine versions in one prefix does not work.
 fn loader(pid: u32, environ: &BTreeMap<OsString, OsString>) -> io::Result<PathBuf> {
-    if let Some(loader) = environ.get(OsStr::new("WINELOADER")).map(PathBuf::from) {
-        if loader.is_file() {
-            return Ok(loader);
-        }
+    if let Some(loader) = environ.get(OsStr::new("WINELOADER")).map(PathBuf::from)
+        && loader.is_file()
+    {
+        return Ok(loader);
     }
     let exe = fs::read_link(format!("/proc/{pid}/exe"))?;
-    find_loader(&exe).ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "its Wine installation was not found"))
+    find_loader(&exe)
+        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "its Wine installation was not found"))
 }
 
 /// `…/lib/wine/x86_64-unix/wine-preloader` belongs to `…/bin/wine`.

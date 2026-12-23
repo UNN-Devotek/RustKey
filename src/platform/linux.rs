@@ -14,7 +14,7 @@ use x11rb::connection::{Connection, RequestConnection};
 use x11rb::errors::ReplyError;
 use x11rb::properties::{WmHints, WmSizeHints, WmSizeHintsSpecification};
 use x11rb::protocol::Event;
-use x11rb::protocol::randr::ConnectionExt as _;
+use x11rb::protocol::randr::{self, ConnectionExt as _};
 use x11rb::protocol::res::{ClientIdMask, ClientIdSpec, ConnectionExt as _};
 use x11rb::protocol::xinput::{self, ConnectionExt as _, KeyEventFlags, XIEventMask};
 use x11rb::protocol::xproto::*;
@@ -84,7 +84,7 @@ impl Keymap {
             let code = min as usize + i;
             syms[code] = [s.first().copied().unwrap_or(0), s.get(1).copied().unwrap_or(0)];
             // Letters follow the user's layout, so the on-screen A is the key that types A.
-            if let Some(c @ b'a'..=b'z') = u8::try_from(syms[code][0]).ok() {
+            if let Ok(c @ b'a'..=b'z') = u8::try_from(syms[code][0]) {
                 keys[code] = Key::from_name((c.to_ascii_uppercase() as char).encode_utf8(&mut [0; 4]));
             }
         }
@@ -138,10 +138,10 @@ impl Sender {
 
     pub fn add(&mut self, window: &WindowInfo) {
         self.problem = None;
-        if wine::is_wine(window.pid) {
-            if let Err(e) = wine::connect(&mut self.bridges, window.id, window.pid) {
-                self.problem = Some(format!("Cannot send keys to {}: {e}", window.process));
-            }
+        if wine::is_wine(window.pid)
+            && let Err(e) = wine::connect(&mut self.bridges, window.id, window.pid)
+        {
+            self.problem = Some(format!("Cannot send keys to {}: {e}", window.process));
         }
     }
 
@@ -153,7 +153,10 @@ impl Sender {
         for d in deliveries {
             match wine::deliver(&mut self.bridges, d) {
                 Some(Ok(())) => {}
-                Some(Err(e)) => self.problem = Some(format!("The Wine helper stopped ({e}). Untick and tick the window again.")),
+                Some(Err(e)) => {
+                    self.problem =
+                        Some(format!("The Wine helper stopped ({e}). Untick and tick the window again."))
+                }
                 None => self.deliver_x11(d),
             }
         }
@@ -220,7 +223,9 @@ fn watch_input(ui: Window) -> Res<()> {
     loop {
         let (code, down) = match conn.wait_for_event()? {
             Event::XinputRawKeyPress(e) => (e.detail, true),
-            Event::XinputRawKeyRelease(e) if !e.flags.contains(KeyEventFlags::KEY_REPEAT) => (e.detail, false),
+            Event::XinputRawKeyRelease(e) if !e.flags.contains(KeyEventFlags::KEY_REPEAT) => {
+                (e.detail, false)
+            }
             Event::PropertyNotify(e) if e.atom == atoms._NET_ACTIVE_WINDOW => {
                 foreground = active_window(&conn, root, &atoms)?;
                 let held = keymap.held(&conn)?;
@@ -257,10 +262,10 @@ fn watch_input(ui: Window) -> Res<()> {
 fn window_pid(conn: &RustConnection, atoms: &Atoms, window: Window) -> Res<Option<u32>> {
     // The X server knows the real process even when the program lives in a container.
     let spec = ClientIdSpec { client: window, mask: ClientIdMask::LOCAL_CLIENT_PID };
-    if let Ok(reply) = conn.res_query_client_ids(&[spec])?.reply() {
-        if let Some(pid) = reply.ids.iter().find_map(|id| id.value.first().copied()) {
-            return Ok(Some(pid));
-        }
+    if let Ok(reply) = conn.res_query_client_ids(&[spec])?.reply()
+        && let Some(pid) = reply.ids.iter().find_map(|id| id.value.first().copied())
+    {
+        return Ok(Some(pid));
     }
     let reply = conn.get_property(false, window, atoms._NET_WM_PID, AtomEnum::CARDINAL, 0, 1)?.reply()?;
     Ok(reply.value32().and_then(|mut v| v.next()))
@@ -292,11 +297,9 @@ fn window_info(conn: &RustConnection, atoms: &Atoms, window: Window) -> Res<Opti
     Ok(Some(WindowInfo { id: WindowId(window as usize), title, process, pid }))
 }
 
-fn list_windows(conn: &RustConnection, root: Window, atoms: &Atoms) -> Res<Vec<WindowInfo>> {
+fn client_list(conn: &RustConnection, root: Window, atoms: &Atoms) -> Res<Vec<Window>> {
     let list = conn.get_property(false, root, atoms._NET_CLIENT_LIST, AtomEnum::WINDOW, 0, 4096)?.reply()?;
-    let ids: Vec<Window> = list.value32().map(Iterator::collect).unwrap_or_default();
-    // Windows can close while we look; those are simply left out.
-    Ok(ids.into_iter().filter_map(|w| window_info(conn, atoms, w).ok().flatten()).collect())
+    Ok(list.value32().map(Iterator::collect).unwrap_or_default())
 }
 
 /// One of our own windows.
@@ -366,8 +369,11 @@ fn start() -> Res<()> {
 fn pane(conn: &RustConnection, root: Window, size: (f32, f32), scale: f32, bar: bool) -> Res<Pane> {
     let canvas = Canvas::new(size, scale);
     let window = conn.generate_id()?;
-    let mut events = EventMask::EXPOSURE | EventMask::POINTER_MOTION | EventMask::LEAVE_WINDOW
-        | EventMask::BUTTON_PRESS | EventMask::BUTTON_RELEASE;
+    let mut events = EventMask::EXPOSURE
+        | EventMask::POINTER_MOTION
+        | EventMask::LEAVE_WINDOW
+        | EventMask::BUTTON_PRESS
+        | EventMask::BUTTON_RELEASE;
     if !bar {
         events |= EventMask::KEY_PRESS | EventMask::KEY_RELEASE | EventMask::FOCUS_CHANGE;
     }
@@ -384,21 +390,44 @@ impl Ui {
         let (conn, atoms) = (&self.conn, &self.atoms);
         for pane in [&self.bar, &self.panel] {
             let w = pane.window;
-            conn.change_property8(PropMode::REPLACE, w, AtomEnum::WM_CLASS, AtomEnum::STRING, b"rustkey\0RustKey\0")?;
+            conn.change_property8(
+                PropMode::REPLACE,
+                w,
+                AtomEnum::WM_CLASS,
+                AtomEnum::STRING,
+                b"rustkey\0RustKey\0",
+            )?;
             conn.change_property8(PropMode::REPLACE, w, AtomEnum::WM_NAME, AtomEnum::STRING, b"RustKey")?;
             conn.change_property8(PropMode::REPLACE, w, atoms._NET_WM_NAME, atoms.UTF8_STRING, b"RustKey")?;
-            conn.change_property32(PropMode::REPLACE, w, atoms._NET_WM_PID, AtomEnum::CARDINAL, &[std::process::id()])?;
+            conn.change_property32(
+                PropMode::REPLACE,
+                w,
+                atoms._NET_WM_PID,
+                AtomEnum::CARDINAL,
+                &[std::process::id()],
+            )?;
         }
         let w = self.panel.window;
-        conn.change_property32(PropMode::REPLACE, w, atoms.WM_PROTOCOLS, AtomEnum::ATOM, &[atoms.WM_DELETE_WINDOW])?;
-        conn.change_property32(PropMode::REPLACE, w, atoms._NET_WM_STATE, AtomEnum::ATOM, &[atoms._NET_WM_STATE_ABOVE])?;
+        conn.change_property32(
+            PropMode::REPLACE,
+            w,
+            atoms.WM_PROTOCOLS,
+            AtomEnum::ATOM,
+            &[atoms.WM_DELETE_WINDOW],
+        )?;
+        conn.change_property32(
+            PropMode::REPLACE,
+            w,
+            atoms._NET_WM_STATE,
+            AtomEnum::ATOM,
+            &[atoms._NET_WM_STATE_ABOVE],
+        )?;
         conn.change_property32(PropMode::REPLACE, w, atoms._NET_WM_ICON, AtomEnum::CARDINAL, &icon())?;
         WmHints { input: Some(true), ..WmHints::new() }.set(conn, w)?;
         conn.set_selection_owner(self.bar.window, atoms._RUSTKEY_INSTANCE, CURRENT_TIME)?;
 
-        self.bar_pos = self.place_bar(saved)?;
-        let at = ConfigureWindowAux::new().x(self.bar_pos.0).y(self.bar_pos.1);
-        self.conn.configure_window(self.bar.window, &at)?;
+        conn.randr_select_input(self.root, randr::NotifyMask::SCREEN_CHANGE)?;
+        self.move_bar(saved)?;
         self.conn.map_window(self.bar.window)?;
         self.bar.visible = true;
         self.refresh_windows()?;
@@ -422,6 +451,13 @@ impl Ui {
         };
         let m = monitors.first().copied().unwrap_or((0, 0, 1280, 720));
         Ok(saved.filter(|p| on_screen(*p)).unwrap_or((m.0 + (m.2 - w) / 2, m.1)))
+    }
+
+    fn move_bar(&mut self, to: Option<(i32, i32)>) -> Res<()> {
+        self.bar_pos = self.place_bar(to)?;
+        let at = ConfigureWindowAux::new().x(self.bar_pos.0).y(self.bar_pos.1);
+        self.conn.configure_window(self.bar.window, &at)?;
+        Ok(())
     }
 
     fn show_panel(&mut self, show: bool) -> Res<()> {
@@ -458,14 +494,18 @@ impl Ui {
         self.conn.map_window(w)?;
         // Ask to be focused, so typing and hotkey recording work straight away.
         let mask = EventMask::SUBSTRUCTURE_REDIRECT | EventMask::SUBSTRUCTURE_NOTIFY;
-        let activate = ClientMessageEvent::new(32, w, self.atoms._NET_ACTIVE_WINDOW, [2, CURRENT_TIME, 0, 0, 0]);
+        let activate =
+            ClientMessageEvent::new(32, w, self.atoms._NET_ACTIVE_WINDOW, [2, CURRENT_TIME, 0, 0, 0]);
         self.conn.send_event(false, self.root, mask, activate)?;
         Ok(())
     }
 
     fn refresh_windows(&mut self) -> Res<Effect> {
-        let windows = list_windows(&self.conn, self.root, &self.atoms)?;
-        Ok(self.app.set_windows(windows))
+        let clients = client_list(&self.conn, self.root, &self.atoms)?;
+        // Windows can close while we look; those are simply left out.
+        let info = |w: &Window| window_info(&self.conn, &self.atoms, *w).ok().flatten();
+        let windows = clients.iter().filter_map(info).collect();
+        Ok(self.app.set_windows(windows, |id| clients.contains(&(id.0 as Window))))
     }
 
     fn run(&mut self) -> Res<()> {
@@ -539,9 +579,7 @@ impl Ui {
             }
             Event::ButtonRelease(e) if e.detail == 1 && self.drag.take().is_some() => {
                 // Nudge back if it was dropped off-screen, then remember the spot.
-                self.bar_pos = self.place_bar(Some(self.bar_pos))?;
-                let at = ConfigureWindowAux::new().x(self.bar_pos.0).y(self.bar_pos.1);
-                self.conn.configure_window(self.bar.window, &at)?;
+                self.move_bar(Some(self.bar_pos))?;
                 lock().engine.config.bar = Some(self.bar_pos);
                 self.app.save();
                 Effect::None
@@ -571,6 +609,10 @@ impl Ui {
             }
             Event::MappingNotify(_) => {
                 self.keymap = Keymap::load(&self.conn)?;
+                Effect::None
+            }
+            Event::RandrScreenChangeNotify(_) => {
+                self.move_bar(Some(self.bar_pos))?;
                 Effect::None
             }
             Event::ClientMessage(e) if e.type_ == self.atoms.WM_PROTOCOLS => Effect::TogglePanel,
@@ -628,4 +670,3 @@ fn icon() -> Vec<u32> {
     let pixels = rgba.chunks_exact(4).map(|p| u32::from_be_bytes([p[3], p[0], p[1], p[2]]));
     [64, 64].into_iter().chain(pixels).collect()
 }
-

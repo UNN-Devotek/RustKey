@@ -99,7 +99,7 @@ impl Canvas {
         let pixel = &mut self.pixels[y * self.width + x];
         let mix = |shift: u32| {
             let (from, to) = (*pixel >> shift & 0xFF, color >> shift & 0xFF);
-            (from * (255 - alpha) + to * alpha + 127) / 255 << shift
+            ((from * (255 - alpha) + to * alpha + 127) / 255) << shift
         };
         *pixel = mix(16) | mix(8) | mix(0);
     }

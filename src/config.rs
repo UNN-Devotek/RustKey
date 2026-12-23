@@ -30,8 +30,8 @@ impl Default for Config {
         use Key::*;
         // The same starting profile TopKey ships with.
         let keys = [
-            Up, Down, Left, Right, Grave, Digit1, Digit2, Digit3, Digit4, Digit5, Digit6, Digit7,
-            Digit8, Digit9, Digit0, Minus, Equal,
+            Up, Down, Left, Right, Grave, Digit1, Digit2, Digit3, Digit4, Digit5, Digit6, Digit7, Digit8,
+            Digit9, Digit0, Minus, Equal,
         ];
         Config {
             profiles: vec![Profile {
