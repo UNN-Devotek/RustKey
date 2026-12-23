@@ -22,7 +22,10 @@ fn build_bridge() {
         .arg(&out)
         .status()
         .expect("could not run rustc");
-    assert!(status.success(), "building the Wine helper failed; try `rustup target add x86_64-pc-windows-msvc`");
+    assert!(
+        status.success(),
+        "building the Wine helper failed; try `rustup target add x86_64-pc-windows-msvc`"
+    );
 }
 
 #[cfg(windows)]

@@ -590,6 +590,8 @@ unsafe extern "system" fn on_message(window: HWND, msg: u32, wparam: WPARAM, lpa
             }
         }
         SHOW_PANEL => show_panel(true),
+        // Logging off, or the installer closing us for an update.
+        WM_ENDSESSION if wparam != 0 => apply(Effect::Quit),
         _ => return unsafe { DefWindowProcW(window, msg, wparam, lparam) },
     }
     0

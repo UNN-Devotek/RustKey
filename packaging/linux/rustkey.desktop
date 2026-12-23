@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=RustKey
+Comment=Copy key presses between running windows
+Exec=rustkey
+Icon=rustkey
+Categories=Utility;
+Keywords=keyboard;broadcast;multibox;
+StartupWMClass=RustKey

@@ -1,0 +1,109 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup target add x86_64-unknown-linux-musl
+      - run: cargo fmt --check
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo test --locked
+      # A static binary runs on any distribution, whatever its C library.
+      - run: cargo build --locked --release --target x86_64-unknown-linux-musl
+      - name: End-to-end test
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -qy --no-install-recommends xvfb xauth openbox xdotool x11-utils
+          tests/e2e-linux.sh target/x86_64-unknown-linux-musl/release/rustkey
+      - name: AppImage
+        run: |
+          version=$(cargo pkgid | sed 's/.*[#@]//')
+          packaging/linux/appimage.sh target/x86_64-unknown-linux-musl/release/rustkey "$version"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: linux
+          path: dist/*
+          if-no-files-found: error
+
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo test --locked
+      - run: cargo build --locked --release
+      - name: End-to-end test
+        shell: powershell
+        run: tests/e2e-windows.ps1 target/release/rustkey.exe screenshots
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: windows-screenshots
+          path: screenshots
+          if-no-files-found: ignore
+      - name: Installer
+        shell: pwsh
+        run: |
+          $version = (cargo pkgid) -replace '.*[#@]'
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /Qp "/DVersion=$version" packaging/windows/rustkey.iss
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Install, run and uninstall
+        shell: pwsh
+        run: |
+          $setup = Get-Item dist/*-setup.exe
+          $app = "$env:LOCALAPPDATA\Programs\RustKey"
+          Start-Process $setup '/VERYSILENT', '/SUPPRESSMSGBOXES' -Wait
+          Start-Process "$app\rustkey.exe"
+          Start-Sleep 2
+          if (-not (Get-Process rustkey)) { throw 'the installed program did not start' }
+          # Installing over a running copy has to work, or updates would fail.
+          $p = Start-Process $setup '/VERYSILENT', '/SUPPRESSMSGBOXES' -Wait -PassThru
+          if ($p.ExitCode) { throw "updating failed with $($p.ExitCode)" }
+          Start-Process "$app\unins000.exe" '/VERYSILENT', '/SUPPRESSMSGBOXES' -Wait
+          Start-Sleep 2
+          if (Test-Path "$app\rustkey.exe") { throw 'the uninstaller left the program behind' }
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows
+          path: dist/*
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [linux, windows]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: "{linux,windows}"
+          path: dist
+          merge-multiple: true
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(cargo pkgid | sed 's/.*[#@]//')
+          [[ "v$version" == "$GITHUB_REF_NAME" ]] || { echo "tag does not match version $version"; exit 1; }
+          cd dist
+          sha256sum * > SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" --verify-tag --title "RustKey $version" --generate-notes \
+            --notes "Windows: run the \`setup.exe\`. Linux: make the \`.AppImage\` executable and run it." *
