@@ -477,13 +477,12 @@ impl App {
         f.c.fill(LIST, 6.0, SURFACE);
         let needle = self.filter.to_lowercase();
         let ticked = |w: &WindowInfo| view.targets.contains(&w.id);
-        // Ticked windows stay visible at the top whatever the filter says.
-        let mut rows: Vec<&WindowInfo> = self.windows.iter().filter(|w| ticked(w)).collect();
-        rows.extend(
-            self.windows.iter().filter(|w| {
-                !ticked(w) && format!("{} {}", w.title, w.process).to_lowercase().contains(&needle)
-            }),
-        );
+        // Ticked windows show whatever the filter says. Rows never move when ticked, so quick
+        // clicks down the list land where they were aimed.
+        let shown = |w: &&WindowInfo| {
+            ticked(w) || format!("{} {}", w.title, w.process).to_lowercase().contains(&needle)
+        };
+        let rows: Vec<&WindowInfo> = self.windows.iter().filter(shown).collect();
         let visible = (LIST.h / ROW_H) as usize;
         self.scroll = self.scroll.min(rows.len().saturating_sub(visible));
         if rows.is_empty() {

@@ -29,6 +29,8 @@ for id in $(xdotool search --onlyvisible --name '^RustKey$'); do
     if ((WIDTH > 900)); then panel_x=$X panel_y=$Y; else bar_x=$X bar_y=$Y; fi
 done
 
+# By keycode: asked for "F9" by name, older xdotool versions press Ctrl+Alt+F9.
+F9=75 F10=76
 click() { xdotool mousemove "$1" "$2" sleep 0.1 click 1 sleep 0.2; }
 # Everything a target received, as "+1 -1 +Up -Up".
 keys() {
@@ -51,13 +53,13 @@ xdotool search --name 'target A' windowactivate --sync
 xdotool key 1
 expect "nothing is copied while stopped" B ""
 
-xdotool key ctrl+F9
+xdotool keydown Control_L key $F9 keyup Control_L
 xdotool key 1 q Up
 expect "selected keys are copied" B "+1 -1 +Up -Up"
 expect "selected keys are copied" C "+1 -1 +Up -Up"
-expect "the focused window is not sent copies" A "+1 -1 +Control_L +F9 -Control_L -F9 +1 -1 +q -q +Up -Up"
+expect "the focused window is not sent copies" A "+1 -1 +Control_L +F9 -F9 -Control_L +1 -1 +q -q +Up -Up"
 
-xdotool keydown Up keydown Control_L key F10
+xdotool keydown Up keydown Control_L key $F10
 expect "stopping releases held keys" B "+1 -1 +Up -Up +Up -Up"
 xdotool keyup Control_L keyup Up
 
