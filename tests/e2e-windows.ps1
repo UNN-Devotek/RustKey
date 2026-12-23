@@ -147,11 +147,13 @@ try {
     Start-Sleep -Milliseconds 200
     Check 'nothing more arrives after stopping' ($b.Take().Count -eq 0)
 
+    [void]$c.Take()
     ClickIn $bar 279 15
     Check 'clicking the bar keeps the game focused' ([Desk]::GetForegroundWindow() -eq $a.Id)
     Press $TWO
     Start-Sleep -Milliseconds 200
-    Check 'the bar starts copying' ($c.Take().Count -eq 2)
+    $got = $c.Take()
+    Check 'the bar starts copying' ($got.Count -eq 2) $got
 
     $second = Start-Process $Exe -PassThru
     Check 'only one copy runs' ($second.WaitForExit(3000))

@@ -667,6 +667,6 @@ impl Ui {
 /// `_NET_WM_ICON` data: width, height, then ARGB pixels.
 fn icon() -> Vec<u32> {
     let rgba = include_bytes!("../../assets/icon-64.rgba");
-    let pixels = rgba.chunks_exact(4).map(|p| u32::from_be_bytes([p[3], p[0], p[1], p[2]]));
+    let pixels = rgba.as_chunks().0.iter().map(|&[r, g, b, a]| u32::from_be_bytes([a, r, g, b]));
     [64, 64].into_iter().chain(pixels).collect()
 }

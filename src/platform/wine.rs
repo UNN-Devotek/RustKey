@@ -88,11 +88,8 @@ pub fn disconnect(bridges: &mut Vec<Bridge>, window: WindowId) {
 pub fn deliver(bridges: &mut [Bridge], d: &Delivery) -> Option<io::Result<()>> {
     let bridge = bridges.iter_mut().find(|b| b.windows.contains(&d.target))?;
     let m = winmsg::encode(d, d.key.def().scan);
-    let mut record = [0; 16];
-    for (slot, value) in record.chunks_exact_mut(4).zip([d.target.0 as u32, m.msg, m.wparam, m.lparam]) {
-        slot.copy_from_slice(&value.to_le_bytes());
-    }
-    Some(bridge.pipe.write_all(&record))
+    let record = [d.target.0 as u32, m.msg, m.wparam, m.lparam].map(u32::to_le_bytes);
+    Some(bridge.pipe.write_all(record.as_flattened()))
 }
 
 fn environ(pid: u32) -> io::Result<BTreeMap<OsString, OsString>> {
